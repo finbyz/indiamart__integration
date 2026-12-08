@@ -20,7 +20,7 @@ def execute():
 
     leads = frappe.get_all(
         "Lead",
-        filters={"indiamart": 1},
+        filters={"indiamart_query_id": ["is", "set"]},
         fields=["name", "first_name", "lead_name", "company_name", "email_id", "mobile_no", "territory"],
     )
 
