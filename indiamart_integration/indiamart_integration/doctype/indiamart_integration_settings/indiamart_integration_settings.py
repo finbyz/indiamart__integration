@@ -19,6 +19,7 @@ from frappe.utils import (
 )
 
 RATE_LIMIT_BUFFER_SECONDS = 20
+INDIAMART_TERRITORY = "Electronica-2026"
 
 
 class IndiamartIntegrationSettings(Document):
@@ -151,40 +152,49 @@ class IndiamartIntegrationSettings(Document):
 
             try:
                 if create_records:
-                    # Check if customer and address creation is enabled
-                    should_create_customer = cint(self.get("create_customer_and_address"))
-
-                    customer_name = None
-                    address_name = None
-
-                    if should_create_customer:
-                        customer_name, is_new_customer = self._get_or_create_customer(row)
-                        address_name, is_new_address = self._get_or_create_address(
-                            row, customer_name
-                        )
-                        created_customer += int(is_new_customer)
-                        created_address += int(is_new_address)
-
-                    # Always create lead
-                    lead_name, is_new_lead = self._get_or_create_lead(
-                        row, customer_name
-                    )
-
-                    # Link the same address record to the Lead as well.
-                    # Previously the address was only ever linked to the
-                    # Customer, so the Lead <-> Address relationship never
-                    # showed up anywhere (e.g. Address "Linked With" / lookups
-                    # against the Lead).
-                    if address_name:
-                        self._ensure_address_links(address_name, "Lead", lead_name)
-
-                    result = {
-                        "customer": customer_name,
-                        "address": address_name,
-                        "lead": lead_name,
-                    }
+                    # 1. The Lead always comes first, so a Customer or Address
+                    #    problem can never stop an IndiaMART lead from landing.
+                    lead_name, is_new_lead = self._get_or_create_lead(row)
                     created_lead += int(is_new_lead)
+                    result["lead"] = lead_name
+                    frappe.db.commit()
+
+                    # 2. Contact (Name, Mobile, Email) linked to the Lead.
+                    try:
+                        result["contact"] = self._ensure_lead_contact(row, lead_name)
+                        frappe.db.commit()
+                    except Exception:
+                        frappe.db.rollback()
+                        status = "Failed"
+                        error_message += (
+                            "Contact creation failed (Lead was saved):\n"
+                            + frappe.get_traceback()
+                            + "\n"
+                        )
+
+                    # 3. Optional Customer and Address. Failures here are logged
+                    #    but the Lead is already saved.
+                    if cint(self.get("create_customer_and_address")):
+                        try:
+                            customer_name, is_new_customer = self._get_or_create_customer(row)
+                            address_name, is_new_address = self._get_or_create_address(
+                                row, customer_name
+                            )
+                            self._ensure_address_links(address_name, "Lead", lead_name)
+                            frappe.db.commit()
+                            created_customer += int(is_new_customer)
+                            created_address += int(is_new_address)
+                            result["customer"] = customer_name
+                            result["address"] = address_name
+                        except Exception:
+                            frappe.db.rollback()
+                            status = "Failed"
+                            error_message += (
+                                "Customer/Address creation failed (Lead was saved):\n"
+                                + frappe.get_traceback()
+                            )
             except Exception:
+                frappe.db.rollback()
                 status = "Failed"
                 error_message = frappe.get_traceback()
 
@@ -537,14 +547,16 @@ class IndiamartIntegrationSettings(Document):
                 return existing, False
 
         # Fall back to contact + enquiry dedup when query id is absent.
+        # Only when the query id is absent: with a query id, a new id is always a
+        # new enquiry, even from a person who already has a Lead.
         existing = None
-        if email:
+        if not unique_query_id and email:
             existing = frappe.db.get_value("Lead", {"email_id": email}, "name")
-        if not existing and mobile:
+        if not unique_query_id and not existing and mobile:
             existing = frappe.db.get_value("Lead", {"mobile_no": mobile}, "name")
-        if not existing and mobile:
+        if not unique_query_id and not existing and mobile:
             existing = frappe.db.get_value("Lead", {"phone": mobile}, "name")
-        if not existing:
+        if not unique_query_id and not existing:
             enquiry_message = self._normalize_text(
                 self._get_value(row, "QUERY_MESSAGE")
             )
@@ -582,6 +594,17 @@ class IndiamartIntegrationSettings(Document):
                 row, "SENDER_COMPANY", "COMPANY", "COMPANY_NAME", "COMPANYNAME"
             )
 
+        if not lead.get("first_name") and not lead.get("company_name"):
+            lead.first_name = "Indiamart Lead"
+
+        if frappe.db.exists("Territory", INDIAMART_TERRITORY):
+            lead.territory = INDIAMART_TERRITORY
+        else:
+            frappe.log_error(
+                f"Territory {INDIAMART_TERRITORY} not found; IndiaMART lead saved without territory.",
+                "Indiamart Territory Missing",
+            )
+
         lead.email_id = email or email_raw
         lead.mobile_no = mobile or mobile_raw
         lead.phone = self._get_value(row, "PHONE", "SENDER_PHONE")
@@ -606,6 +629,60 @@ class IndiamartIntegrationSettings(Document):
         lead.insert(ignore_permissions=True)
 
         return lead.name, True
+
+    def _ensure_lead_contact(self, row: dict, lead_name: str) -> str | None:
+        """Save Name, Mobile and Email of the sender as a Contact linked to the Lead.
+
+        Reuses a Contact already linked to the Lead (ERPNext may create one when
+        the Lead is inserted) and fills in whatever is missing.
+        """
+        full_name = self._get_value(row, "SENDER_NAME", "NAME")
+        email = self._normalize_email(
+            self._get_value(row, "SENDER_EMAIL", "EMAIL", "EMAIL_ID")
+        )
+        mobile_raw = self._get_value(
+            row, "SENDER_MOBILE", "MOBILE", "MOBILE_NO", "PHONE"
+        )
+        mobile = self._normalize_phone(mobile_raw) or mobile_raw
+        company = self._get_value(
+            row, "SENDER_COMPANY", "COMPANY", "COMPANY_NAME", "COMPANYNAME"
+        )
+        if not (full_name or email or mobile):
+            return None
+
+        existing = frappe.db.get_value(
+            "Dynamic Link",
+            {"link_doctype": "Lead", "link_name": lead_name, "parenttype": "Contact"},
+            "parent",
+        )
+        if existing:
+            contact = frappe.get_doc("Contact", existing)
+        else:
+            contact = frappe.new_doc("Contact")
+            contact.append("links", {"link_doctype": "Lead", "link_name": lead_name})
+
+        if not contact.get("first_name"):
+            contact.first_name = full_name or company or "Indiamart Contact"
+        if company and not contact.get("company_name"):
+            contact.company_name = company
+        if email and email not in [d.email_id for d in contact.get("email_ids")]:
+            contact.append(
+                "email_ids",
+                {"email_id": email, "is_primary": 0 if contact.get("email_ids") else 1},
+            )
+        if mobile and mobile not in [d.phone for d in contact.get("phone_nos")]:
+            has_primary = any(d.is_primary_mobile_no for d in contact.get("phone_nos"))
+            contact.append(
+                "phone_nos",
+                {"phone": mobile, "is_primary_mobile_no": 0 if has_primary else 1},
+            )
+
+        contact.flags.ignore_permissions = True
+        if existing:
+            contact.save()
+        else:
+            contact.insert()
+        return contact.name
 
     def _get_value(self, data: dict, *keys: str) -> str:
         if not isinstance(data, dict):
