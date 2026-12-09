@@ -19,7 +19,6 @@ from frappe.utils import (
 )
 
 RATE_LIMIT_BUFFER_SECONDS = 20
-INDIAMART_TERRITORY = "Electronica-2026"
 
 
 class IndiamartIntegrationSettings(Document):
@@ -597,13 +596,15 @@ class IndiamartIntegrationSettings(Document):
         if not lead.get("first_name") and not lead.get("company_name"):
             lead.first_name = "Indiamart Lead"
 
-        if frappe.db.exists("Territory", INDIAMART_TERRITORY):
-            lead.territory = INDIAMART_TERRITORY
-        else:
-            frappe.log_error(
-                f"Territory {INDIAMART_TERRITORY} not found; IndiaMART lead saved without territory.",
-                "Indiamart Territory Missing",
-            )
+        territory = (self.get("default_territory") or "").strip()
+        if territory:
+            if frappe.db.exists("Territory", territory):
+                lead.territory = territory
+            else:
+                frappe.log_error(
+                    f"Default Territory {territory} not found; IndiaMART lead saved without territory.",
+                    "Indiamart Territory Missing",
+                )
 
         lead.email_id = email or email_raw
         lead.mobile_no = mobile or mobile_raw

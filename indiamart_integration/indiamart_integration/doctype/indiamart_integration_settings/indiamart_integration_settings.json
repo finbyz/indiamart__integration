@@ -16,10 +16,18 @@
   "sync_time",
   "section_break_customer",
   "create_customer_and_address",
+  "default_territory",
   "api_logs_tab",
   "logs"
  ],
  "fields": [
+  {
+   "description": "Territory set on every new Indiamart lead. Leave blank to set none.",
+   "fieldname": "default_territory",
+   "fieldtype": "Link",
+   "label": "Default Territory",
+   "options": "Territory"
+  },
   {
    "fieldname": "indiamart_integration_section",
    "fieldtype": "Section Break",
@@ -101,7 +109,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-03-11 17:12:09.847327",
+ "modified": "2026-12-09 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "Indiamart Integration",
  "name": "Indiamart Integration Settings",
