@@ -21,6 +21,12 @@ frappe.ui.form.on("Indiamart Integration Settings", {
 		}
 
 		frm.add_custom_button(
+			__("View API Logs"),
+			() => frappe.set_route("List", "Indiamart API Log"),
+			__("Actions")
+		);
+
+		frm.add_custom_button(
 			__("Fetch Leads (Range)"),
 			() => {
 				open_fetch_range_dialog(frm);

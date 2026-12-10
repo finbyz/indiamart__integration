@@ -64,7 +64,6 @@ class IndiamartIntegrationSettings(Document):
                 status="Skipped",
                 error_message=due_message,
             )
-            self.save(ignore_permissions=True)
             frappe.db.commit()
             return {
                 "processed_rows": 0,
@@ -104,7 +103,6 @@ class IndiamartIntegrationSettings(Document):
                     status="Failed",
                     error_message=api_message,
                 )
-                self.save(ignore_permissions=True)
                 frappe.db.commit()
                 return {
                     "processed_rows": 0,
@@ -123,7 +121,6 @@ class IndiamartIntegrationSettings(Document):
                 status="Failed",
                 error_message=frappe.get_traceback(),
             )
-            self.save(ignore_permissions=True)
             frappe.db.commit()
             raise
 
@@ -134,7 +131,7 @@ class IndiamartIntegrationSettings(Document):
             response_payload=self._to_json(response),
             status="Success",
         )
-        self.save(ignore_permissions=True)
+        frappe.db.commit()
         self.db_set("last_sync_on", now_datetime(), update_modified=False)
         frappe.db.commit()
 
@@ -206,7 +203,7 @@ class IndiamartIntegrationSettings(Document):
                 error_message=error_message,
             )
 
-        self.save(ignore_permissions=True)
+        frappe.db.commit()
         self.db_set("last_sync_on", now_datetime(), update_modified=False)
         frappe.db.commit()
 
@@ -372,14 +369,12 @@ class IndiamartIntegrationSettings(Document):
             SELECT time
             FROM `tabIndiamart API Log`
             WHERE
-                parent = %s
-                AND request_type LIKE 'Fetch CRM Leads%%'
+                request_type LIKE 'Fetch CRM Leads%%'
                 AND status != 'Skipped'
                 AND time IS NOT NULL
             ORDER BY time DESC
             LIMIT 1
             """,
-            (self.name,),
             as_dict=1,
         )
         if not last_fetch_attempt:
@@ -439,9 +434,9 @@ class IndiamartIntegrationSettings(Document):
         status: str = "Success",
         error_message: str | None = None,
     ):
-        self.append(
-            "logs",
+        frappe.get_doc(
             {
+                "doctype": "Indiamart API Log",
                 "request_type": request_type,
                 "endpoint": endpoint,
                 "request_payload": request_payload,
@@ -449,8 +444,8 @@ class IndiamartIntegrationSettings(Document):
                 "status": status,
                 "error_message": error_message,
                 "time": now_datetime(),
-            },
-        )
+            }
+        ).insert(ignore_permissions=True)
 
     def _get_or_create_customer(self, row: dict) -> tuple[str, bool]:
         customer_name = self._get_value(
@@ -819,5 +814,4 @@ def scheduled_sync_indiamart_leads():
             status="Failed",
             error_message=frappe.get_traceback(),
         )
-        settings.save(ignore_permissions=True)
         frappe.db.commit()
