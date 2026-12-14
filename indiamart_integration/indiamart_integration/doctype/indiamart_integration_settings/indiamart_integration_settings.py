@@ -294,12 +294,11 @@ class IndiamartIntegrationSettings(Document):
                     SELECT time
                     FROM `tabIndiamart API Log`
                     WHERE
-                        parent = %s
-                        AND request_type LIKE 'Fetch CRM Leads%%'
+                        request_type LIKE 'Fetch CRM Leads%%'
                         AND status = 'Success'
                     ORDER BY time DESC
                     LIMIT 1
-                """, (self.name,), as_dict=1)
+                """, as_dict=1)
 
                 if last_success:
                     previous_end = get_datetime(last_success[0].time)
@@ -601,7 +600,15 @@ class IndiamartIntegrationSettings(Document):
                     "Indiamart Territory Missing",
                 )
 
-        lead.email_id = email or email_raw
+        # ERPNext allows one Lead per email. A new enquiry (new query id) from an
+        # email that already has a Lead must still be saved, so leave the email
+        # off this Lead and note it in a comment; the Contact keeps the email.
+        duplicate_email_lead = None
+        if email:
+            duplicate_email_lead = frappe.db.get_value(
+                "Lead", {"email_id": email}, "name"
+            )
+        lead.email_id = None if duplicate_email_lead else (email or email_raw)
         lead.mobile_no = mobile or mobile_raw
         lead.phone = self._get_value(row, "PHONE", "SENDER_PHONE")
         lead.city = self._get_value(row, "SENDER_CITY", "CITY")
@@ -623,6 +630,13 @@ class IndiamartIntegrationSettings(Document):
         lead.enquiry_message = self._get_value(row, "QUERY_MESSAGE")
 
         lead.insert(ignore_permissions=True)
+
+        if duplicate_email_lead:
+            lead.add_comment(
+                "Comment",
+                f"Email {email} is already used on Lead {duplicate_email_lead}, "
+                "so it is not set on this Lead. It is saved on the linked Contact.",
+            )
 
         return lead.name, True
 

@@ -116,8 +116,10 @@ async function run_indiamart_sync(frm, payload) {
 			? `<br><br>${frappe.utils.escape_html(result.message)}`
 			: "";
 
-		frappe.msgprint(
-			__(
+		frappe.msgprint({
+			title: result.status === "Skipped" ? __("Not fetched") : __("IndiaMART Sync"),
+			indicator: result.status === "Skipped" || result.status === "Failed" ? "orange" : "green",
+			message: __(
 				"Processed: {0}<br>Created Customers: {1}<br>Created Addresses: {2}<br>Created Leads: {3}{4}",
 				[
 					result.processed_rows || 0,
@@ -126,8 +128,8 @@ async function run_indiamart_sync(frm, payload) {
 					result.created_lead || 0,
 					api_message,
 				]
-			)
-		);
+			),
+		});
 
 		frm.reload_doc();
 	} finally {
