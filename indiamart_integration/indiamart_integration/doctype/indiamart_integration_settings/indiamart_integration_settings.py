@@ -570,23 +570,15 @@ class IndiamartIntegrationSettings(Document):
 
         lead = frappe.new_doc("Lead")
         full_name = self._get_value(row, "SENDER_NAME", "NAME")
+        org_name = customer or self._get_value(
+            row, "SENDER_COMPANY", "COMPANY", "COMPANY_NAME", "COMPANYNAME"
+        )
+        # Person goes in the name fields, the organisation in Company Name,
+        # so the Lead shows the organisation as its title.
         if full_name:
             lead.first_name = full_name
-        else:
-            # If customer is not created, use company name from IndiaMart data
-            lead.company_name = customer or self._get_value(
-                row, "SENDER_COMPANY", "COMPANY", "COMPANY_NAME", "COMPANYNAME"
-            )
-
-        # Set company_name field (can be customer name or company from IndiaMart)
-        if customer:
-            lead.company_name = customer
-        elif not full_name:
-            # If no customer and no full name, use company from IndiaMart
-            lead.company_name = self._get_value(
-                row, "SENDER_COMPANY", "COMPANY", "COMPANY_NAME", "COMPANYNAME"
-            )
-
+        if org_name:
+            lead.company_name = org_name
         if not lead.get("first_name") and not lead.get("company_name"):
             lead.first_name = "Indiamart Lead"
 
